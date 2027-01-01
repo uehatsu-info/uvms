@@ -17,6 +17,7 @@ option(UVMS_COPY_PLUGIN_AFTER_BUILD "Install built plugins into the user plugin 
 # DSP コア: JUCE に依存しない純粋な C++。物理モデルはすべてここに置く。
 # ---------------------------------------------------------------------------
 add_library(uvms_dsp STATIC
+    src/dsp/BodyResonator.cpp
     src/dsp/StringModel.cpp)
 target_include_directories(uvms_dsp PUBLIC src)
 
@@ -72,7 +73,9 @@ target_link_libraries(UVMS
 # ---------------------------------------------------------------------------
 if(UVMS_BUILD_TESTS)
     enable_testing()
-    add_executable(uvms_dsp_tests tests/StringModelTest.cpp)
-    target_link_libraries(uvms_dsp_tests PRIVATE uvms_dsp)
-    add_test(NAME uvms_dsp_tests COMMAND uvms_dsp_tests)
+    foreach(test_name StringModelTest BodyResonatorTest)
+        add_executable(${test_name} tests/${test_name}.cpp)
+        target_link_libraries(${test_name} PRIVATE uvms_dsp)
+        add_test(NAME ${test_name} COMMAND ${test_name})
+    endforeach()
 endif()

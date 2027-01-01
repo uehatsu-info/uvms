@@ -6,9 +6,17 @@
 namespace uvms::dsp
 {
 
+/** 弦の励振 (弾き方) の種類。 */
+enum class Excitation
+{
+    pluck,  // 弦を三角形に引っ張って離す (指・ピック)
+    noise   // ノイズバースト (Karplus-Strong。硬く金属的でチェンバロ風)
+};
+
 /** 1 本の弦のパラメータ。 */
 struct StringParams
 {
+    Excitation excitation = Excitation::pluck;
     float decaySeconds   = 4.0f;   // 基音の T60 (発音中)
     float releaseSeconds = 0.15f;  // 基音の T60 (ノートオフ後 = ダンパー)
     float damping        = 0.5f;   // 0..1: 高域の減衰の強さ (大きいほど暗い音)
@@ -52,6 +60,8 @@ public:
 
 private:
     void updateLoop();
+    void fillNoiseExcitation (int base, int n, float cutoff);
+    void fillPluckExcitation (int base, int n, float cutoff);
     float nextNoise();
 
     double sampleRate = 44100.0;

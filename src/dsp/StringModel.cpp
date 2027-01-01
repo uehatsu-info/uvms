@@ -28,6 +28,7 @@ void StringModel::prepare (double newSampleRate, double lowestFrequencyHz)
 
 void StringModel::setParams (const StringParams& newParams)
 {
+    params.excitation     = newParams.excitation;
     params.decaySeconds   = std::max (0.01f, newParams.decaySeconds);
     params.releaseSeconds = std::max (0.005f, newParams.releaseSeconds);
     params.damping        = std::clamp (newParams.damping, 0.0f, 1.0f);
@@ -108,37 +109,24 @@ void StringModel::pluck (double frequencyHz, float velocity)
 
     const auto n = delayLength;
 
-    // 1) ノイズバースト。強く弾くほど高域が多い (ベロシティ -> 明るさ)。
+    // 強く弾くほど高域が多い (ベロシティ -> 明るさ)
     const auto cutoff = 0.05f + 0.95f * velocity * velocity;
-    auto lowpassState = 0.0f;
+    const auto size = static_cast<int> (delayLine.size());
+    const auto base = (writeIndex - n + size) % size;
 
-    for (int i = 0; i < n; ++i)
-    {
-        lowpassState += cutoff * (nextNoise() - lowpassState);
-        scratch[static_cast<std::size_t> (i)] = lowpassState;
-    }
+    if (params.excitation == Excitation::noise)
+        fillNoiseExcitation (base, n, cutoff);
+    else
+        fillPluckExcitation (base, n, cutoff);
 
-    // 2) 撥弦位置のコムフィルタ: 位置 p で弾くと 1/p 倍音ごとに節ができる。
-    const auto pickOffset = static_cast<int> (std::lround (params.pickPosition * static_cast<float> (n)));
-    const auto base = (writeIndex - n + static_cast<int> (delayLine.size())) % static_cast<int> (delayLine.size());
-
+    // DC 除去と正規化
     auto mean = 0.0f;
 
     for (int i = 0; i < n; ++i)
-    {
-        auto value = scratch[static_cast<std::size_t> (i)];
-
-        if (pickOffset > 0)
-            value -= scratch[static_cast<std::size_t> ((i - pickOffset + n) % n)];
-
-        const auto index = static_cast<std::size_t> ((base + i) % static_cast<int> (delayLine.size()));
-        delayLine[index] = value;
-        mean += value;
-    }
+        mean += delayLine[static_cast<std::size_t> ((base + i) % size)];
 
     mean /= static_cast<float> (n);
 
-    // 3) DC 除去と正規化
     auto peak = 0.0f;
 
     for (int i = 0; i < n; ++i)
@@ -158,6 +146,66 @@ void StringModel::pluck (double frequencyHz, float velocity)
     }
 
     envelope = amplitude;
+}
+
+void StringModel::fillNoiseExcitation (int base, int n, float cutoff)
+{
+    const auto size = static_cast<int> (delayLine.size());
+
+    // 1) ローパスをかけたノイズバースト
+    auto lowpassState = 0.0f;
+
+    for (int i = 0; i < n; ++i)
+    {
+        lowpassState += cutoff * (nextNoise() - lowpassState);
+        scratch[static_cast<std::size_t> (i)] = lowpassState;
+    }
+
+    // 2) 撥弦位置のコムフィルタ: 位置 p で弾くと 1/p 倍音ごとに節ができる。
+    const auto pickOffset = static_cast<int> (std::lround (params.pickPosition * static_cast<float> (n)));
+
+    for (int i = 0; i < n; ++i)
+    {
+        auto value = scratch[static_cast<std::size_t> (i)];
+
+        if (pickOffset > 0)
+            value -= scratch[static_cast<std::size_t> ((i - pickOffset + n) % n)];
+
+        delayLine[static_cast<std::size_t> ((base + i) % size)] = value;
+    }
+}
+
+void StringModel::fillPluckExcitation (int base, int n, float cutoff)
+{
+    const auto size = static_cast<int> (delayLine.size());
+
+    // 弦を位置 p で三角形に引っ張って離すと、弦の傾き (= ブリッジにかかる力) は
+    // 1 周期のうち p の区間だけ +1/p、残りが -1/(1-p) の矩形パルス波になる。
+    // 倍音の強さは sin (n pi p) / n。
+    // パルスの端は 1 サンプル内の被覆率で表すので、撥弦位置は連続的に変えられる。
+    const auto p = std::clamp (params.pickPosition, 0.005f, 0.5f);
+    const auto width = p * static_cast<float> (n);
+    const auto high = 1.0f / p;
+    const auto low = -1.0f / (1.0f - p);
+
+    for (int i = 0; i < n; ++i)
+    {
+        const auto coverage = std::clamp (width - static_cast<float> (i), 0.0f, 1.0f);
+        scratch[static_cast<std::size_t> (i)] = low + coverage * (high - low);
+    }
+
+    // 指やピックの柔らかさ = 角の丸まり。周期波形なのでローパスは 2 周かけ、
+    // 1 周目で内部状態を定常にしてから 2 周目を書き込む。
+    auto lowpassState = 0.0f;
+
+    for (int i = 0; i < n; ++i)
+        lowpassState += cutoff * (scratch[static_cast<std::size_t> (i)] - lowpassState);
+
+    for (int i = 0; i < n; ++i)
+    {
+        lowpassState += cutoff * (scratch[static_cast<std::size_t> (i)] - lowpassState);
+        delayLine[static_cast<std::size_t> ((base + i) % size)] = lowpassState;
+    }
 }
 
 void StringModel::release()

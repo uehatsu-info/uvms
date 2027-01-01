@@ -12,10 +12,13 @@ namespace
 
     namespace ParamID
     {
+        constexpr auto excitation = "excitation";
         constexpr auto decay = "decay";
         constexpr auto release = "release";
         constexpr auto damping = "damping";
         constexpr auto pickPosition = "pickPosition";
+        constexpr auto bodyAmount = "bodyAmount";
+        constexpr auto bodySize = "bodySize";
         constexpr auto gain = "gain";
     }
 
@@ -31,10 +34,13 @@ PluginProcessor::PluginProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       parameters (*this, nullptr, "PARAMETERS", createParameterLayout())
 {
+    excitationParam = parameters.getRawParameterValue (ParamID::excitation);
     decayParam = parameters.getRawParameterValue (ParamID::decay);
     releaseParam = parameters.getRawParameterValue (ParamID::release);
     dampingParam = parameters.getRawParameterValue (ParamID::damping);
     pickPositionParam = parameters.getRawParameterValue (ParamID::pickPosition);
+    bodyAmountParam = parameters.getRawParameterValue (ParamID::bodyAmount);
+    bodySizeParam = parameters.getRawParameterValue (ParamID::bodySize);
     gainParam = parameters.getRawParameterValue (ParamID::gain);
 
     synth.addSound (new StringSound());
@@ -50,6 +56,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout PluginProcessor::createParam
 
     juce::AudioProcessorValueTreeState::ParameterLayout layout;
 
+    // 並び順は dsp::Excitation と一致させること
+    layout.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { ParamID::excitation, 1 }, "Excitation",
+                                                              juce::StringArray { "Pluck", "Noise" }, 0));
+
     layout.add (std::make_unique<Float> (juce::ParameterID { ParamID::decay, 1 }, "Decay",
                                          skewedRange (0.1f, 20.0f, 3.0f), 4.0f,
                                          Attributes().withLabel ("s")));
@@ -63,6 +73,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout PluginProcessor::createParam
 
     layout.add (std::make_unique<Float> (juce::ParameterID { ParamID::pickPosition, 1 }, "Pick Position",
                                          juce::NormalisableRange<float> (0.02f, 0.5f), 0.2f));
+
+    layout.add (std::make_unique<Float> (juce::ParameterID { ParamID::bodyAmount, 1 }, "Body",
+                                         juce::NormalisableRange<float> (0.0f, 1.0f), 0.5f));
+
+    layout.add (std::make_unique<Float> (juce::ParameterID { ParamID::bodySize, 1 }, "Body Size",
+                                         skewedRange (0.5f, 2.0f, 1.0f), 1.0f));
 
     layout.add (std::make_unique<Float> (juce::ParameterID { ParamID::gain, 1 }, "Gain",
                                          juce::NormalisableRange<float> (-36.0f, 6.0f), -6.0f,
@@ -78,6 +94,9 @@ void PluginProcessor::prepareToPlay (double sampleRate, int)
     for (int i = 0; i < synth.getNumVoices(); ++i)
         if (auto* voice = dynamic_cast<StringVoice*> (synth.getVoice (i)))
             voice->prepare (sampleRate);
+
+    body.setParams ({ bodyAmountParam->load(), bodySizeParam->load() });
+    body.prepare (sampleRate);
 
     outputGain.reset (sampleRate, 0.02);
     outputGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (gainParam->load()));
@@ -96,6 +115,7 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     buffer.clear();
 
     dsp::StringParams params;
+    params.excitation = excitationParam->load() < 0.5f ? dsp::Excitation::pluck : dsp::Excitation::noise;
     params.decaySeconds = decayParam->load();
     params.releaseSeconds = releaseParam->load();
     params.damping = dampingParam->load();
@@ -106,6 +126,16 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
             voice->setParams (params);
 
     synth.renderNextBlock (buffer, midiMessages, 0, buffer.getNumSamples());
+
+    // 胴の共鳴。ボイスは全チャンネルに同じ信号を出すので、1 ch だけ処理して複製する。
+    if (buffer.getNumChannels() > 0)
+    {
+        body.setParams ({ bodyAmountParam->load(), bodySizeParam->load() });
+        body.process (buffer.getWritePointer (0), buffer.getNumSamples());
+
+        for (int channel = 1; channel < buffer.getNumChannels(); ++channel)
+            buffer.copyFrom (channel, 0, buffer, 0, 0, buffer.getNumSamples());
+    }
 
     outputGain.setTargetValue (juce::Decibels::decibelsToGain (gainParam->load()));
     outputGain.applyGain (buffer, buffer.getNumSamples());

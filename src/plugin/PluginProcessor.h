@@ -1,5 +1,7 @@
 #pragma once
 
+#include "dsp/BodyResonator.h"
+
 #include <juce_audio_utils/juce_audio_utils.h>
 
 namespace uvms
@@ -39,12 +41,16 @@ private:
 
     juce::AudioProcessorValueTreeState parameters;
     juce::Synthesiser synth;
+    dsp::BodyResonator body;  // 全ボイス共有の胴
     juce::SmoothedValue<float> outputGain;
 
+    std::atomic<float>* excitationParam = nullptr;
     std::atomic<float>* decayParam = nullptr;
     std::atomic<float>* releaseParam = nullptr;
     std::atomic<float>* dampingParam = nullptr;
     std::atomic<float>* pickPositionParam = nullptr;
+    std::atomic<float>* bodyAmountParam = nullptr;
+    std::atomic<float>* bodySizeParam = nullptr;
     std::atomic<float>* gainParam = nullptr;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PluginProcessor)
